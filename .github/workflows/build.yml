@@ -1,116 +1,144 @@
 name: Build SIA_CLIENT 26.3
 
 on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-      - master
+workflow_dispatch:
+push:
+branches:
+- main
+- master
 
 permissions:
-  contents: read
+contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+build:
+runs-on: ubuntu-latest
+timeout-minutes: 90
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v5
 
-      - name: Find and extract source ZIP
-        shell: bash
-        run: |
-          set -Eeuo pipefail
+  - name: Setup Java 25
+    uses: actions/setup-java@v5
+    with:
+      distribution: temurin
+      java-version: '25'
 
-          echo "Repository files:"
-          find . -maxdepth 3 -type f -not -path './.git/*' -print | sort
+  - name: Find and Extract Source
+    shell: bash
+    run: |
+      set -Eeuo pipefail
 
-          ARCHIVE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
+      echo "Repository contents:"
+      find . -maxdepth 4 -type f \
+        -not -path './.git/*' -print | sort
 
-          if [ -z "$ARCHIVE" ]; then
-            echo "::error::No ZIP source file found in repository root."
-            exit 1
-          fi
+      if [ -f "./gradlew" ]; then
+        PROJECT_DIR="$GITHUB_WORKSPACE"
+      else
+        ARCHIVE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
 
-          echo "Using archive: $ARCHIVE"
-          unzip -tq "$ARCHIVE"
+        if [ -z "$ARCHIVE" ]; then
+          echo "::error::No ZIP or Gradle project found."
+          exit 1
+        fi
 
-          SOURCE_DIR="$RUNNER_TEMP/sia-client-source"
-          mkdir -p "$SOURCE_DIR"
-          unzip -q "$ARCHIVE" -d "$SOURCE_DIR"
+        SOURCE_DIR="$RUNNER_TEMP/sia-source"
+        mkdir -p "$SOURCE_DIR"
 
-          WRAPPER="$(find "$SOURCE_DIR" -type f -name gradlew -print -quit)"
+        unzip -tq "$ARCHIVE"
+        unzip -q "$ARCHIVE" -d "$SOURCE_DIR"
 
-          if [ -z "$WRAPPER" ]; then
-            echo "::error::gradlew was not found inside the ZIP."
-            exit 1
-          fi
+        WRAPPER="$(find "$SOURCE_DIR" -type f -name gradlew -print -quit)"
 
-          PROJECT_DIR="$(dirname "$WRAPPER")"
+        if [ -z "$WRAPPER" ]; then
+          echo "::error::gradlew not found in ZIP."
+          exit 1
+        fi
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project directory: $PROJECT_DIR"
+        PROJECT_DIR="$(dirname "$WRAPPER")"
+      fi
 
-      - name: Setup Java 25
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
+      echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      echo "Project: $PROJECT_DIR"
 
-      - name: Build project
-        shell: bash
-        run: |
-          set -Eeuo pipefail
+  - name: Setup Gradle
+    uses: gradle/actions/setup-gradle@v4
+    with:
+      cache-disabled: false
 
-          cd "$PROJECT_DIR"
+  - name: Build Project
+    shell: bash
+    run: |
+      set -Eeuo pipefail
 
-          chmod +x ./gradlew
+      cd "$PROJECT_DIR"
 
-          ./gradlew --no-daemon clean build --stacktrace
+      chmod +x gradlew
 
-      - name: Find and prepare JAR
-        shell: bash
-        run: |
-          set -Eeuo pipefail
+      echo "Java version:"
+      java -version
 
-          mkdir -p "$GITHUB_WORKSPACE/dist"
+      echo "Gradle version:"
+      ./gradlew --version
 
-          echo "Searching for generated JAR files..."
+      echo "Starting build..."
 
-          find "$PROJECT_DIR" -type f -path '*/build/libs/*.jar' -print
+      ./gradlew \
+        --no-daemon \
+        --stacktrace \
+        --warning-mode all \
+        clean build
 
-          JAR_FILE="$(find "$PROJECT_DIR" -type f -path '*/build/libs/*.jar' \
-            ! -name '*-sources.jar' \
-            ! -name '*-dev.jar' \
-            ! -name '*-javadoc.jar' \
-            -print | grep -iE 'sia|meteor|client' | head -n 1 || true)"
+  - name: Prepare JAR
+    shell: bash
+    run: |
+      set -Eeuo pipefail
 
-          if [ -z "$JAR_FILE" ]; then
-            JAR_FILE="$(find "$PROJECT_DIR" -type f -path '*/build/libs/*.jar' \
-              ! -name '*-sources.jar' \
-              ! -name '*-dev.jar' \
-              ! -name '*-javadoc.jar' \
-              -print | head -n 1 || true)"
-          fi
+      mkdir -p "$GITHUB_WORKSPACE/dist"
 
-          if [ -z "$JAR_FILE" ]; then
-            echo "::error::No distributable JAR was generated."
-            exit 1
-          fi
+      echo "Searching generated JAR files..."
 
-          cp "$JAR_FILE" "$GITHUB_WORKSPACE/dist/SIA_CLIENT_26.3.jar"
+      find "$PROJECT_DIR" \
+        -type f \
+        -path '*/build/libs/*.jar' \
+        -print
 
-          echo "JAR prepared successfully."
+      JAR_FILE="$(find "$PROJECT_DIR" \
+        -type f \
+        -path '*/build/libs/*.jar' \
+        ! -name '*-sources.jar' \
+        ! -name '*-dev.jar' \
+        ! -name '*-javadoc.jar' \
+        -print | grep -iE 'sia|meteor|client' | head -n 1 || true)"
 
-      - name: Upload JAR
-        uses: actions/upload-artifact@v4
-        with:
-          name: SIA_CLIENT_26.3
-          path: dist/SIA_CLIENT_26.3.jar
-          if-no-files-found: error
-          retention-days: 7
+      if [ -z "$JAR_FILE" ]; then
+        JAR_FILE="$(find "$PROJECT_DIR" \
+          -type f \
+          -path '*/build/libs/*.jar' \
+          ! -name '*-sources.jar' \
+          ! -name '*-dev.jar' \
+          ! -name '*-javadoc.jar' \
+          -print | head -n 1 || true)"
+      fi
+
+      if [ -z "$JAR_FILE" ]; then
+        echo "::error::No JAR generated."
+        exit 1
+      fi
+
+      cp "$JAR_FILE" "$GITHUB_WORKSPACE/dist/SIA_CLIENT_26.3.jar"
+
+      echo "JAR successfully prepared."
+
+      ls -lh "$GITHUB_WORKSPACE/dist/"
+
+  - name: Upload JAR
+    uses: actions/upload-artifact@v4
+    with:
+      name: SIA_CLIENT_26.3
+      path: dist/SIA_CLIENT_26.3.jar
+      if-no-files-found: error
+      retention-days: 7
