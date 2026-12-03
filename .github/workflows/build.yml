@@ -1,0 +1,87 @@
+name: Build SIA_CLIENT 26.3
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Extract source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ARCHIVE="$(find . -maxdepth 1 -type f -name 'SIA_CLIENT_26.3_Meteor_Wurst_GitHub_Ready*.zip' -print -quit)"
+
+          if [ -z "$ARCHIVE" ]; then
+            echo "::error::Source ZIP not found."
+            exit 1
+          fi
+
+          mkdir -p source
+          unzip -q "$ARCHIVE" -d source
+
+          PROJECT_DIR="$(find source -type f -name gradlew -print -quit | xargs -r dirname)"
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "::error::Gradle project not found."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
+          chmod +x ./gradlew
+
+          ./gradlew --no-daemon clean build --stacktrace
+
+      - name: Prepare JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+
+          JAR_FILE="$(find "$PROJECT_DIR/build/libs" -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -print -quit)"
+
+          if [ -z "$JAR_FILE" ]; then
+            echo "::error::JAR file not found."
+            exit 1
+          fi
+
+          cp "$JAR_FILE" dist/SIA_CLIENT_26.3.jar
+
+      - name: Upload JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIA_CLIENT_26.3
+          path: dist/SIA_CLIENT_26.3.jar
+          if-no-files-found: error
+          retention-days: 7
