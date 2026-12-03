@@ -1,6 +1,6 @@
 name: Build SIA_CLIENT 26.3
 
-on:
+'on':
 workflow_dispatch:
 push:
 branches:
@@ -26,74 +26,36 @@ steps:
       distribution: temurin
       java-version: '25'
 
-  - name: Extract source archive
-    shell: bash
+  - name: Extract source
     run: |
-      set -euo pipefail
-
-      ZIP_FILE="SIA_CLIENT_26.3_Meteor_Wurst_Java25_Source.zip"
-
-      if [ ! -f "$ZIP_FILE" ]; then
-        echo "::error::Source ZIP not found"
-        ls -la
-        exit 1
-      fi
-
+      set -e
       mkdir -p source
-      unzip -oq "$ZIP_FILE" -d source
+      unzip -oq SIA_CLIENT_26.3_Meteor_Wurst_Java25_Source.zip -d source
 
-  - name: Locate Gradle wrapper
-    shell: bash
+  - name: Find Gradle project
     run: |
-      set -euo pipefail
-
-      WRAPPER="$(find source -type f -name gradlew -print -quit)"
-
+      set -e
+      WRAPPER=$(find source -name gradlew -type f | head -n 1)
       if [ -z "$WRAPPER" ]; then
-        echo "::error::Gradle wrapper not found"
-        find source -maxdepth 4 -type f | head -200
+        echo "Gradle wrapper not found"
         exit 1
       fi
-
-      PROJECT_DIR="$(dirname "$WRAPPER")"
+      PROJECT_DIR=$(dirname "$WRAPPER")
       echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
       chmod +x "$WRAPPER"
 
   - name: Set up Gradle
     uses: gradle/actions/setup-gradle@v4
 
-  - name: Build project
-    shell: bash
+  - name: Build
     run: |
-      set -euo pipefail
       cd "$PROJECT_DIR"
       ./gradlew --no-daemon clean build --stacktrace
 
-  - name: Collect JAR files
-    shell: bash
-    run: |
-      set -euo pipefail
-
-      mkdir -p dist
-
-      find "$PROJECT_DIR" -type f -path "*/build/libs/*.jar" \
-        ! -name "*-sources.jar" \
-        ! -name "*-javadoc.jar" \
-        ! -name "*-dev.jar" \
-        -exec cp {} dist/ \;
-
-      if ! find dist -name "*.jar" -print -quit | grep -q .; then
-        echo "::error::No JAR files generated"
-        exit 1
-      fi
-
-      ls -lh dist/
-
-  - name: Upload SIA_CLIENT artifacts
+  - name: Upload JAR
     uses: actions/upload-artifact@v4
     with:
       name: SIA_CLIENT_26.3
-      path: dist/*.jar
+      path: '**/build/libs/*.jar'
       if-no-files-found: error
       retention-days: 7
