@@ -25,86 +25,75 @@ steps:
     with:
       distribution: temurin
       java-version: '25'
-      cache: gradle
 
-  - name: Extract source ZIP if needed
+  - name: Extract source archive
     shell: bash
     run: |
-      set -e
+      set -euo pipefail
 
-      if ! find . -type f -name gradlew -print -quit | grep -q .; then
-        ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+      ZIP_FILE="SIA_CLIENT_26.3_Meteor_Wurst_Java25_Source.zip"
 
-        if [ -z "$ZIP_FILE" ]; then
-          echo "ERROR: No Gradle project or source ZIP found."
-          exit 1
-        fi
-
-        mkdir -p source
-        unzip -q "$ZIP_FILE" -d source
-      fi
-
-  - name: Locate Gradle project
-    shell: bash
-    run: |
-      set -e
-
-      GRADLE_FILE=$(find . -type f -name gradlew \
-        -not -path './.git/*' | head -n 1)
-
-      if [ -z "$GRADLE_FILE" ]; then
-        echo "ERROR: gradlew not found."
+      if [ ! -f "$ZIP_FILE" ]; then
+        echo "::error::Source ZIP not found"
+        ls -la
         exit 1
       fi
 
-      PROJECT_DIR=$(dirname "$GRADLE_FILE")
+      mkdir -p source
+      unzip -oq "$ZIP_FILE" -d source
 
+  - name: Locate Gradle wrapper
+    shell: bash
+    run: |
+      set -euo pipefail
+
+      WRAPPER="$(find source -type f -name gradlew -print -quit)"
+
+      if [ -z "$WRAPPER" ]; then
+        echo "::error::Gradle wrapper not found"
+        find source -maxdepth 4 -type f | head -200
+        exit 1
+      fi
+
+      PROJECT_DIR="$(dirname "$WRAPPER")"
       echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      chmod +x "$GRADLE_FILE"
-
-      echo "Gradle project: $PROJECT_DIR"
+      chmod +x "$WRAPPER"
 
   - name: Set up Gradle
     uses: gradle/actions/setup-gradle@v4
 
-  - name: Build SIA_CLIENT
+  - name: Build project
     shell: bash
     run: |
-      set -e
-
+      set -euo pipefail
       cd "$PROJECT_DIR"
-
       ./gradlew --no-daemon clean build --stacktrace
 
-  - name: Prepare JAR
+  - name: Collect JAR files
     shell: bash
     run: |
-      set -e
+      set -euo pipefail
 
       mkdir -p dist
 
-      JAR_FILE=$(find "$PROJECT_DIR" -type f \
-        -path "*/build/libs/*.jar" \
+      find "$PROJECT_DIR" -type f -path "*/build/libs/*.jar" \
         ! -name "*-sources.jar" \
         ! -name "*-javadoc.jar" \
         ! -name "*-dev.jar" \
-        | head -n 1)
+        -exec cp {} dist/ \;
 
-      if [ -z "$JAR_FILE" ]; then
-        echo "ERROR: Build completed but no usable JAR was found."
+      if ! find dist -name "*.jar" -print -quit | grep -q .; then
+        echo "::error::No JAR files generated"
         exit 1
       fi
 
-      cp "$JAR_FILE" dist/SIA_CLIENT_26.3.jar
-
-      echo "JAR successfully prepared:"
       ls -lh dist/
 
-  - name: Upload SIA_CLIENT JAR
+  - name: Upload SIA_CLIENT artifacts
     uses: actions/upload-artifact@v4
     with:
       name: SIA_CLIENT_26.3
-      path: dist/SIA_CLIENT_26.3.jar
+      path: dist/*.jar
       if-no-files-found: error
       retention-days: 7
