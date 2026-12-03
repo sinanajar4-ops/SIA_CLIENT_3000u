@@ -24,21 +24,17 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          echo "Files in repository:"
-          find . -maxdepth 2 -type f -not -path './.git/*' -print | sort
+          echo "Repository files:"
+          find . -maxdepth 3 -type f -not -path './.git/*' -print | sort
 
-          ARCHIVE="$(find . -maxdepth 1 -type f \( -name 'SIA_CLIENT_26.3_Meteor_Wurst_Java25_Source.zip' -o -name 'SIA_CLIENT_26.3_Meteor_Wurst_GitHub_Ready*.zip' \) -print -quit)"
-
-          if [ -z "$ARCHIVE" ]; then
-            ARCHIVE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
-          fi
+          ARCHIVE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
 
           if [ -z "$ARCHIVE" ]; then
-            echo "::error::No source ZIP was found in the repository root."
+            echo "::error::No ZIP source file found in repository root."
             exit 1
           fi
 
-          echo "Using source archive: $ARCHIVE"
+          echo "Using archive: $ARCHIVE"
           unzip -tq "$ARCHIVE"
 
           SOURCE_DIR="$RUNNER_TEMP/sia-client-source"
@@ -46,21 +42,22 @@ jobs:
           unzip -q "$ARCHIVE" -d "$SOURCE_DIR"
 
           WRAPPER="$(find "$SOURCE_DIR" -type f -name gradlew -print -quit)"
+
           if [ -z "$WRAPPER" ]; then
-            echo "::error::gradlew was not found inside the source ZIP."
+            echo "::error::gradlew was not found inside the ZIP."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$WRAPPER")"
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Setup Java 25
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
-          cache: gradle
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -69,37 +66,46 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+
           cd "$PROJECT_DIR"
+
           chmod +x ./gradlew
+
           ./gradlew --no-daemon clean build --stacktrace
 
-      - name: Prepare JAR
+      - name: Find and prepare JAR
         shell: bash
         run: |
           set -Eeuo pipefail
 
-          mkdir -p dist
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+
+          echo "Searching for generated JAR files..."
+
+          find "$PROJECT_DIR" -type f -path '*/build/libs/*.jar' -print
 
           JAR_FILE="$(find "$PROJECT_DIR" -type f -path '*/build/libs/*.jar' \
             ! -name '*-sources.jar' \
             ! -name '*-dev.jar' \
             ! -name '*-javadoc.jar' \
-            -print | sort | grep -iE 'sia|meteor|client' | head -n 1 || true)"
+            -print | grep -iE 'sia|meteor|client' | head -n 1 || true)"
 
           if [ -z "$JAR_FILE" ]; then
             JAR_FILE="$(find "$PROJECT_DIR" -type f -path '*/build/libs/*.jar' \
               ! -name '*-sources.jar' \
               ! -name '*-dev.jar' \
               ! -name '*-javadoc.jar' \
-              -print | sort | head -n 1 || true)"
+              -print | head -n 1 || true)"
           fi
 
           if [ -z "$JAR_FILE" ]; then
-            echo "::error::No distributable JAR was produced."
+            echo "::error::No distributable JAR was generated."
             exit 1
           fi
 
-          cp "$JAR_FILE" dist/SIA_CLIENT_26.3.jar
+          cp "$JAR_FILE" "$GITHUB_WORKSPACE/dist/SIA_CLIENT_26.3.jar"
+
+          echo "JAR prepared successfully."
 
       - name: Upload JAR
         uses: actions/upload-artifact@v4
