@@ -19,27 +19,39 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Extract source ZIP
+      - name: Find and extract source ZIP
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
 
-          ARCHIVE="$(find . -maxdepth 1 -type f -name 'SIA_CLIENT_26.3_Meteor_Wurst_GitHub_Ready*.zip' -print -quit)"
+          echo "Files in repository:"
+          find . -maxdepth 2 -type f -not -path './.git/*' -print | sort
+
+          ARCHIVE="$(find . -maxdepth 1 -type f \( -name 'SIA_CLIENT_26.3_Meteor_Wurst_Java25_Source.zip' -o -name 'SIA_CLIENT_26.3_Meteor_Wurst_GitHub_Ready*.zip' \) -print -quit)"
 
           if [ -z "$ARCHIVE" ]; then
-            echo "::error::Source ZIP not found."
+            ARCHIVE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
+          fi
+
+          if [ -z "$ARCHIVE" ]; then
+            echo "::error::No source ZIP was found in the repository root."
             exit 1
           fi
 
-          mkdir -p source
-          unzip -q "$ARCHIVE" -d source
+          echo "Using source archive: $ARCHIVE"
+          unzip -tq "$ARCHIVE"
 
-          PROJECT_DIR="$(find source -type f -name gradlew -print -quit | xargs -r dirname)"
+          SOURCE_DIR="$RUNNER_TEMP/sia-client-source"
+          mkdir -p "$SOURCE_DIR"
+          unzip -q "$ARCHIVE" -d "$SOURCE_DIR"
 
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "::error::Gradle project not found."
+          WRAPPER="$(find "$SOURCE_DIR" -type f -name gradlew -print -quit)"
+          if [ -z "$WRAPPER" ]; then
+            echo "::error::gradlew was not found inside the source ZIP."
             exit 1
           fi
+
+          PROJECT_DIR="$(dirname "$WRAPPER")"
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
@@ -48,6 +60,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: gradle
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -55,24 +68,34 @@ jobs:
       - name: Build project
         shell: bash
         run: |
-          set -euo pipefail
-
+          set -Eeuo pipefail
           cd "$PROJECT_DIR"
           chmod +x ./gradlew
-
           ./gradlew --no-daemon clean build --stacktrace
 
       - name: Prepare JAR
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
 
           mkdir -p dist
 
-          JAR_FILE="$(find "$PROJECT_DIR/build/libs" -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -print -quit)"
+          JAR_FILE="$(find "$PROJECT_DIR" -type f -path '*/build/libs/*.jar' \
+            ! -name '*-sources.jar' \
+            ! -name '*-dev.jar' \
+            ! -name '*-javadoc.jar' \
+            -print | sort | grep -iE 'sia|meteor|client' | head -n 1 || true)"
 
           if [ -z "$JAR_FILE" ]; then
-            echo "::error::JAR file not found."
+            JAR_FILE="$(find "$PROJECT_DIR" -type f -path '*/build/libs/*.jar' \
+              ! -name '*-sources.jar' \
+              ! -name '*-dev.jar' \
+              ! -name '*-javadoc.jar' \
+              -print | sort | head -n 1 || true)"
+          fi
+
+          if [ -z "$JAR_FILE" ]; then
+            echo "::error::No distributable JAR was produced."
             exit 1
           fi
 
